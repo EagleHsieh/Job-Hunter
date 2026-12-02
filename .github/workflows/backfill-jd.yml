@@ -1,6 +1,11 @@
 name: Backfill job descriptions
 
 on:
+  schedule:
+    # Daily at 15:30 UTC (9:30 AM CDT / 8:30 AM CST), after the 7 AM Central daily search has added new rows.
+    # Scheduled runs write to the sheet (dry_run is only set on manual runs). It only fills blank
+    # Job Description cells of rows with a blank Status, so re-running is harmless.
+    - cron: "30 15 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
