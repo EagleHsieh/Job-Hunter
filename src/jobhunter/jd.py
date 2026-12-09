@@ -11,6 +11,7 @@ import html as htmllib
 import json
 import logging
 import re
+import time
 from urllib.parse import urlsplit
 
 import requests
@@ -34,11 +35,52 @@ _EIGHTFOLD_PATH = re.compile(r"/careers/job/(\d+)")
 _JSON_LD = re.compile(r"<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>", re.I | re.S)
 
 
+class RateLimited(requests.HTTPError):
+    """The host kept answering 429/503 after the retries; the fallback page fetch would be throttled too."""
+
+
+MAX_RETRIES = 3
+BACKOFF = 4  # seconds; doubles each retry unless the host sends Retry-After
+MAX_WAIT = 30
+HOST_GAP = {"myworkdayjobs.com": 1.5}  # minimum seconds between requests to the same ATS host
+TRIP_AFTER = 3  # after this many exhausted 429s from one host, skip that host for the rest of the run
+_last_hit: dict = {}
+_throttled: dict = {}
+
+
+def _host_key(url):
+    host = urlsplit(url).netloc.lower()
+    return next((suffix for suffix in HOST_GAP if host.endswith(suffix)), host)
+
+
+def _wait_for(url):
+    key = _host_key(url)
+    gap = HOST_GAP.get(key, 0)
+    delay = _last_hit.get(key, 0) + gap - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+    _last_hit[key] = time.monotonic()
+    return key
+
+
 def _get(url, session, params=None, as_json=True):
     client = session or requests
-    response = client.get(
-        url, params=params, timeout=TIMEOUT, headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/html"}
-    )
+    key = _host_key(url)
+    if _throttled.get(key, 0) >= TRIP_AFTER:
+        raise RateLimited(f"HTTP 429 (skipping {key} for this run)")
+    for attempt in range(MAX_RETRIES + 1):
+        _wait_for(url)
+        response = client.get(
+            url, params=params, timeout=TIMEOUT, headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/html"}
+        )
+        if response.status_code not in (429, 503):
+            break
+        if attempt == MAX_RETRIES:
+            _throttled[key] = _throttled.get(key, 0) + 1
+            raise RateLimited(f"HTTP {response.status_code}")
+        retry_after = (getattr(response, "headers", None) or {}).get("Retry-After", "")
+        wait = int(retry_after) if str(retry_after).isdigit() else BACKOFF * 2 ** attempt
+        time.sleep(min(wait, MAX_WAIT))
     if not response.ok:
         raise requests.HTTPError(f"HTTP {response.status_code}")
     return response.json() if as_json else response.text
@@ -200,6 +242,8 @@ def fetch_description(url: str, session=None) -> str:
             text = attempt()
         except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
             log.info("JD fetch failed for %s: %s", url, exc)
+            if isinstance(exc, RateLimited):
+                break  # the page fallback hits the same throttle
             continue
         # keep one block per line (the OPT / deadline finders read sentences); the sheet writer flattens it
         text = "\n".join(" ".join(line.split()) for line in (text or "").splitlines() if line.strip())
