@@ -157,3 +157,39 @@ def test_backfill_dry_run_writes_nothing():
 
 def test_column_letter():
     assert backfill.column_letter(19) == "S" and backfill.column_letter(27) == "AA"
+
+
+class SeqSession:
+    """Answers each request with the next response in the list (the last one repeats)."""
+
+    def __init__(self, responses):
+        self.responses, self.calls = list(responses), []
+
+    def get(self, url, params=None, **kw):
+        self.calls.append(url)
+        return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+
+
+WD = "https://dexcom.wd1.myworkdayjobs.com/Dexcom/job/San-Diego/Eng_JR1"
+
+
+def test_rate_limited_request_is_retried_then_succeeds(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(jd.time, "sleep", sleeps.append)
+    ok = Resp({"jobPostingInfo": {"jobDescription": f"<p>{LONG}</p>"}})
+    limited = Resp(status=429)
+    limited.headers = {"Retry-After": "7"}
+    s = SeqSession([limited, Resp(status=429), ok])
+    assert jd.fetch_description(WD, s)
+    assert 7 in sleeps and len(s.calls) == 3
+
+
+def test_exhausted_429_skips_page_fallback_and_trips_host(monkeypatch):
+    monkeypatch.setattr(jd.time, "sleep", lambda *_: None)
+    s = SeqSession([Resp(status=429)])
+    for _ in range(jd.TRIP_AFTER):
+        assert jd.fetch_description(WD, s) == ""
+    assert len(s.calls) == jd.TRIP_AFTER * (jd.MAX_RETRIES + 1)  # no JSON-LD fallback request
+    before = len(s.calls)
+    assert jd.fetch_description(WD, s) == ""
+    assert len(s.calls) == before  # host skipped for the rest of the run
