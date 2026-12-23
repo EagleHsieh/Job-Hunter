@@ -6,7 +6,6 @@ title_keywords:
   - hardware
   - electrical
   - electronics
-  - validation
   - silicon
   - asic
   - rtl
@@ -17,7 +16,6 @@ title_keywords:
   - fpga
   - signal integrity
   - power integrity
-  - test engineer
   - systems engineer
   - system engineer
   - board
@@ -76,6 +74,20 @@ title_exclude:
   - planner
   - construction
   - biology
+  # Eagle, Dec 23 2026: skip validation / qualification / test roles and semiconductor process roles
+  # (specific phrases only: a bare "process" would also drop "signal processing" and "processor")
+  - validation
+  - qualification
+  - test engineer
+  - process engineer
+  - process integration
+  - process development
+  - process technology
+  - process equipment
+  - manufacturing process
+  - yield
+  - fab engineer
+  - wafer fab
 
 # Drop postings whose stated required experience exceeds this many years.
 max_required_years: 3
